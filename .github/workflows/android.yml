@@ -16,13 +16,97 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Install Android requirements
+        shell: bash
+        run: |
+          apt-get update
+          apt-get install -y openjdk-17-jdk curl unzip
+
+          echo "JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=$GITHUB_WORKSPACE/android-sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$GITHUB_WORKSPACE/android-sdk" >> "$GITHUB_ENV"
+
+      - name: Install Android SDK
+        shell: bash
+        run: |
+          mkdir -p "$ANDROID_HOME/cmdline-tools"
+          cd /tmp
+
+          curl -L -o tools.zip \
+            https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+
+          mkdir -p cmdline-tools
+          unzip -q tools.zip -d cmdline-tools
+          mv cmdline-tools/cmdline-tools "$ANDROID_HOME/cmdline-tools/latest"
+
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+
+          yes | sdkmanager --sdk_root="$ANDROID_HOME" --licenses || true
+
+          sdkmanager --sdk_root="$ANDROID_HOME" \
+            "platform-tools" \
+            "platforms;android-34" \
+            "build-tools;34.0.0" \
+            "build-tools;33.0.2" \
+            "cmdline-tools;latest" \
+            "cmake;3.10.2.4988404" \
+            "ndk;23.2.8568313"
+
+      - name: Install Godot Android export templates
+        shell: bash
+        run: |
+          cd /tmp
+
+          curl -L -o templates.tpz \
+            https://github.com/godotengine/godot/releases/download/4.4.1-stable/Godot_v4.4.1-stable_export_templates.tpz
+
+          mkdir -p templates
+          unzip -q templates.tpz -d templates
+
+          TEMPLATE_DIR="$HOME/.local/share/godot/export_templates/4.4.1.stable"
+          mkdir -p "$TEMPLATE_DIR"
+          cp templates/templates/* "$TEMPLATE_DIR/"
+          echo "4.4.1.stable" > "$TEMPLATE_DIR/version.txt"
+
+      - name: Configure Android signing
+        shell: bash
+        run: |
+          mkdir -p "$HOME/.android"
+
+          keytool -genkeypair -v \
+            -keystore "$HOME/.android/debug.keystore" \
+            -storepass android \
+            -alias androiddebugkey \
+            -keypass android \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -dname "CN=Android Debug,O=Android,C=US"
+
+          echo "GODOT_ANDROID_KEYSTORE_DEBUG_PATH=$HOME/.android/debug.keystore" >> "$GITHUB_ENV"
+          echo "GODOT_ANDROID_KEYSTORE_DEBUG_USER=androiddebugkey" >> "$GITHUB_ENV"
+          echo "GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD=android" >> "$GITHUB_ENV"
+
+      - name: Configure Godot SDK paths
+        shell: bash
+        run: |
+          mkdir -p "$HOME/.config/godot"
+
+          cat > "$HOME/.config/godot/editor_settings-4.tres" <<EOF
+          [gd_resource type="EditorSettings" format=3]
+
+          [resource]
+          export/android/android_sdk_path = "$ANDROID_HOME"
+          export/android/java_sdk_path = "$JAVA_HOME"
+          EOF
+
       - name: Extract Godot project
         shell: bash
         run: |
           ZIP_FILE=$(find . -maxdepth 1 -type f -iname "*.zip" | head -n 1)
 
           if [ -z "$ZIP_FILE" ]; then
-            echo "ERROR: ZIP project tidak ditemukan!"
+            echo "Project ZIP not found"
             exit 1
           fi
 
@@ -32,26 +116,22 @@ jobs:
           PROJECT_FILE=$(find project-src -name project.godot -print -quit)
 
           if [ -z "$PROJECT_FILE" ]; then
-            echo "ERROR: project.godot tidak ditemukan dalam ZIP!"
+            echo "project.godot not found"
             exit 1
           fi
 
           PROJECT_DIR=$(dirname "$PROJECT_FILE")
           echo "GODOT_PROJECT_DIR=$GITHUB_WORKSPACE/$PROJECT_DIR" >> "$GITHUB_ENV"
 
-          echo "Project ditemukan: $PROJECT_DIR"
-
-      - name: Prepare build folder
-        run: mkdir -p build
-
       - name: Import project assets
         run: godot --headless --editor --path "$GODOT_PROJECT_DIR" --quit
 
-      - name: Export Android debug APK
+      - name: Export Android APK
         run: |
+          mkdir -p build
           godot --headless --path "$GODOT_PROJECT_DIR" \
-          --export-debug "Android" \
-          "$GITHUB_WORKSPACE/build/CrazyFoodExperiment.apk"
+            --export-debug "Android" \
+            "$GITHUB_WORKSPACE/build/CrazyFoodExperiment.apk"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
@@ -60,4 +140,3 @@ jobs:
           path: build/CrazyFoodExperiment.apk
           if-no-files-found: error
           retention-days: 14
-          
