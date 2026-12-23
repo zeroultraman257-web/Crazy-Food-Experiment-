@@ -1,27 +1,57 @@
+
 name: Build Android APK
 
 on:
   workflow_dispatch:
   push:
-    branches: [ "main" ]
+    branches: ["main"]
 
 jobs:
   export-android:
     runs-on: ubuntu-latest
     container:
       image: barichello/godot-ci:4.4.1
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Extract Godot project
+        shell: bash
+        run: |
+          ZIP_FILE=$(find . -maxdepth 1 -type f -iname "*.zip" | head -n 1)
+
+          if [ -z "$ZIP_FILE" ]; then
+            echo "ERROR: ZIP project tidak ditemukan!"
+            exit 1
+          fi
+
+          mkdir -p project-src
+          unzip -q "$ZIP_FILE" -d project-src
+
+          PROJECT_FILE=$(find project-src -name project.godot -print -quit)
+
+          if [ -z "$PROJECT_FILE" ]; then
+            echo "ERROR: project.godot tidak ditemukan dalam ZIP!"
+            exit 1
+          fi
+
+          PROJECT_DIR=$(dirname "$PROJECT_FILE")
+          echo "GODOT_PROJECT_DIR=$GITHUB_WORKSPACE/$PROJECT_DIR" >> "$GITHUB_ENV"
+
+          echo "Project ditemukan: $PROJECT_DIR"
 
       - name: Prepare build folder
         run: mkdir -p build
 
       - name: Import project assets
-        run: godot --headless --editor --path . --quit
+        run: godot --headless --editor --path "$GODOT_PROJECT_DIR" --quit
 
       - name: Export Android debug APK
-        run: godot --headless --path . --export-debug "Android" build/CrazyFoodExperiment.apk
+        run: |
+          godot --headless --path "$GODOT_PROJECT_DIR" \
+          --export-debug "Android" \
+          "$GITHUB_WORKSPACE/build/CrazyFoodExperiment.apk"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
@@ -30,3 +60,4 @@ jobs:
           path: build/CrazyFoodExperiment.apk
           if-no-files-found: error
           retention-days: 14
+          
